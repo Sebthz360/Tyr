@@ -91,7 +91,7 @@ Si no entendiste el audio, pide que lo repitan en vez de adivinar.`;
 const SEGUIR_MS=8000;      // cuanto espera otra pregunta despues de responder
 const DORMIR_MS=120000;    // cuando cierra los ojos
 // Si un modelo no acepta la configuracion, prueba con la siguiente.
-const INTENTOS=[["gemini-live-1",2],["gemini-3.8-live",2],["gemini-live-1",1],["gemini-live-1",0]]; // 2: busca y recuerda, 1: solo recuerda, 0: solo conversa
+const INTENTOS=[["gemini-live-1",2],["gemini-4-live",2],["gemini-3.8-live",2],["gemini-live-1",1],["gemini-live-1",0]]; // 2: busca y recuerda, 1: solo recuerda, 0: solo conversa
 const URL_LIVE="wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=";
 
 // ================= Memoria en el telefono =================
@@ -297,6 +297,8 @@ const HERRAMIENTAS=[{googleSearch:{}},{functionDeclarations:[
   {name:"reproducir",description:"Busca en YouTube y reproduce una canción, artista, lista o video en el teléfono.",parameters:{type:"OBJECT",properties:{busqueda:{type:"STRING",description:"Lo que hay que buscar, por ejemplo: Los Jaivas Todos juntos"}},required:["busqueda"]}},
   {name:"controlar_musica",description:"Controla lo que se está reproduciendo.",parameters:{type:"OBJECT",properties:{accion:{type:"STRING",enum:["pausar","seguir","siguiente","anterior","cerrar","volumen"]},volumen:{type:"INTEGER",description:"De 0 a 100, solo con la acción volumen"}},required:["accion"]}},
   {name:"leer_notas",description:"Devuelve las notas guardadas del usuario."}]}];
+const agotado={};
+function otro(desde){for(let i=desde;i<INTENTOS.length;i++)if(!(agotado[i]>Date.now())){intento=i;return true}return false}
 function conectar(){
   const [modelo,completo]=INTENTOS[intento],w=ws=new WebSocket(URL_LIVE+encodeURIComponent(conf.clave));
   listo=false;let abrio=false;diag.modelo=modelo+["(solo conversa)","(sin búsqueda)","(completo)"].map(x=>" "+x)[completo];diag.conexion="abriendo";
@@ -312,12 +314,13 @@ function conectar(){
     if(m.setupComplete){clearTimeout(limite);listo=true;diag.conexion="lista";pendiente.forEach(decir);pendiente=[];if(estado==="conectando"){desdeEscucha=Date.now();poner("escuchando")}return}
     recibir(m)}).catch(()=>{})};
   w.onclose=e=>{clearTimeout(limite);if(w!==ws)return;ws=null;diag.conexion="cerrada";diag.ultimo=(e.code+" "+(e.reason||"sin motivo")).slice(0,200);
-    const r=(e.reason||"").toLowerCase(),deClave=/api.?key|unauth|permission|credential/.test(r),deCupo=/quota|exceeded|exhausted|billing/.test(r);
-    if(!listo&&abrio&&!deClave&&!deCupo&&intento<INTENTOS.length-1){intento++;return conectar()}
+    const r=(e.reason||"").toLowerCase(),deClave=/api.?key|unauth|permission|credential/.test(r),deCupo=/quota|resource.?exhausted|billing|rate.?limit/.test(r);
+    if(deCupo){diag.cupo=(diag.cupo?diag.cupo+", ":"")+modelo+(completo===2?" con búsqueda":"");agotado[intento]=Date.now()+1800000} // media hora sin insistir con ese
+    if(!listo&&abrio&&!deClave&&otro(intento+1))return conectar();
     const antes=listo;listo=false;
     if(estado==="reposo"||estado==="error")return;
     if(estado==="hablando"&&cola.length){turnoFin=true;return} // que termine la frase
-    fracasar(deClave?"La clave no funcionó. Revísala en Ajustes.":deCupo?"Se acabó el cupo gratuito por ahora.":
+    fracasar(deClave?"La clave no funcionó. Revísala en Ajustes.":deCupo?"Se acabó el cupo gratuito en todos los modelos.":
       !navigator.onLine||!abrio?"No pude conectarme a Gemini. Revisa el WiFi.":antes?"Se cortó la conexión. Toca para seguir.":"Gemini no aceptó la conexión.",e.code+" "+(e.reason||""));
   };
 }
@@ -374,7 +377,7 @@ async function despertar(){
   arrancando=true;
   try{
     await audio();await abrirMicro();escribir("permiso",true);musica.orden=false;
-    Object.assign(diag,{maximo:0,enviados:0,recibidos:0,audio:0,ultimo:""});intento=0;dichoYo=dichoTyr="";turnoFin=false;cortado=false;pendiente=[];listo=false;escuchar(true);conectar();
+    Object.assign(diag,{maximo:0,enviados:0,recibidos:0,audio:0,ultimo:"",cupo:""});if(!otro(0)){for(const k in agotado)delete agotado[k];intento=0}dichoYo=dichoTyr="";turnoFin=false;cortado=false;pendiente=[];listo=false;escuchar(true);conectar();
   }catch(e){
     cerrarMicro();fracasar(e.name==="NotAllowedError"?"Necesito permiso para usar el micrófono.":!navigator.mediaDevices?"El micrófono solo funciona en una página https.":"No pude abrir el micrófono.",e.name);
   }finally{arrancando=false}
@@ -461,7 +464,7 @@ function listas(){
 function verDiag(){
   const d=$("diag"),nivel=diag.maximo<.0002?"no llega sonido":diag.maximo<.01?"bajo":"bien";d.textContent="";
   [["Conexión",diag.conexion],["Modelo",diag.modelo||"ninguno"],["Micrófono",diag.micro||"sin abrir"],["Volumen",nivel+" ("+(diag.maximo*100).toFixed(2)+")"],
-   ["Audio enviado",(diag.enviados/10).toFixed(1)+" s"],["Mensajes de Gemini",diag.recibidos],["Trozos de voz recibidos",diag.audio],["YouTube",diag.youtube||"sin usar"],["Último cierre",diag.ultimo||"ninguno"]]
+   ["Audio enviado",(diag.enviados/10).toFixed(1)+" s"],["Mensajes de Gemini",diag.recibidos],["Trozos de voz recibidos",diag.audio],["Cupo agotado",diag.cupo||"ninguno"],["YouTube",diag.youtube||"sin usar"],["Último cierre",diag.ultimo||"ninguno"]]
   .forEach(([a,b])=>d.append(Object.assign(document.createElement("li"),{textContent:a+": "+b})));
 }
 function mostrarAjustes(){verDiag();if(!["reposo","error"].includes(estado))dormir();$("clave").value=conf.clave;$("yt").value=conf.yt;$("voz").value=conf.voz;$("aplausos").checked=conf.aplausos;listas();$("ajustes").showModal()}
