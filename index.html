@@ -15,7 +15,7 @@ html,body{height:100%;margin:0;background:var(--fondo);color:var(--texto);font-f
 #nivel.ver{visibility:visible}#nivel i{display:block;height:100%;background:var(--foco);transform:scaleX(0);transform-origin:0 0}
 #estado.activo{color:var(--foco)}#estado.mal{color:var(--alerta)}
 .musica #cara{right:auto;width:calc(100% - max(376px,50vw))}
-.musica #estado{left:8px;right:auto;width:calc(100% - max(376px,50vw) - 16px)}
+.musica #estado{left:64px;right:auto;width:calc(100% - max(376px,50vw) - 72px)}
 .musica #nivel{left:calc((100% - max(376px,50vw))/2)}
 #repro{position:fixed;right:8px;top:8px;width:max(360px,calc(50vw - 16px));max-width:720px}
 #marco{aspect-ratio:16/9;min-height:202px;background:#000}#marco iframe,#marco>div{width:100%;height:100%;display:block;border:0}
@@ -27,6 +27,10 @@ html,body{height:100%;margin:0;background:var(--fondo);color:var(--texto);font-f
  #repro{left:0;right:0;top:0;width:100%}#tema,#repro .fila{margin-left:10px;margin-right:10px;padding-right:0}}
 [hidden]{display:none!important}
 #abrir{position:fixed;right:8px;bottom:8px;width:48px;height:48px;border:0;background:none;color:var(--tenue);opacity:.55}
+#mudo{position:fixed;left:8px;bottom:8px;width:52px;height:48px;border:0;border-radius:10px;background:none;color:var(--tenue)}
+#mudo svg{width:26px;height:26px;fill:currentColor;vertical-align:middle}#mudo .raya{display:none}
+#mudo[aria-pressed=true]{background:var(--alerta);color:var(--fondo)}#mudo[aria-pressed=true] .raya{display:inline}
+#mudo:focus-visible,#abrir:focus-visible{outline:3px solid var(--foco)}
 #abrir svg{width:24px;height:24px;fill:currentColor}
 dialog{border:0;padding:0;margin:0;width:100%;max-width:none;height:100%;max-height:none;background:var(--fondo);color:var(--texto)}
 .hoja{max-width:560px;margin:0 auto;padding:20px 20px 40px}
@@ -48,6 +52,7 @@ ul{list-style:none;margin:0;padding:0}li{padding:10px 0;border-bottom:1px solid 
  <div class="fila"><button id="mpausa">Pausar</button><button id="msig">Siguiente</button><button id="mcerrar">Cerrar</button></div></div>
 <div id="nivel" aria-hidden="true"><i></i></div>
 <div id="estado" role="status"></div>
+<button id="mudo" aria-label="Silenciar micrófono" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3zM5 11h2a5 5 0 0 0 10 0h2a7 7 0 0 1-6 6.900V22h-2v-4.100A7 7 0 0 1 5 11z"/><path class="raya" d="M3 4.500 4.500 3 21 19.500 19.500 21z"/></svg></button>
 <button id="abrir" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M4 6h10v2H4zM18 6h2v2h-2zM14 4h2v6h-2zM4 11h2v2H4zM10 11h10v2H10zM6 9h2v6H6zM4 16h10v2H4zM18 16h2v2h-2zM14 14h2v6h-2z"/></svg></button>
 <dialog id="ajustes"><div class="hoja">
  <h1>Ajustes de Tyr</h1>
@@ -61,6 +66,9 @@ ul{list-style:none;margin:0;padding:0}li{padding:10px 0;border-bottom:1px solid 
  <select id="voz"><option value="Orus">Orus, firme</option><option value="Charon">Charon, informativa</option><option value="Algenib">Algenib, rasposa</option><option value="Fenrir">Fenrir, enérgica</option><option value="Puck">Puck, animada</option></select>
  <label class="check"><input id="aplausos" type="checkbox"><span>Despertar con dos aplausos (en prueba)</span></label>
  <p class="nota">Mantiene el micrófono atento. El sonido no sale del teléfono hasta que Tyr despierta.</p>
+ <label class="check"><input id="boca" type="checkbox"><span>Mostrar la boca</span></label>
+ <label class="check"><input id="interrumpir" type="checkbox"><span>Callarse cuando le hablo encima</span></label>
+ <p class="nota">Si se interrumpe solo con su propia voz, baja el volumen o desactívalo.</p>
  <p><button class="principal" id="guardar">Guardar</button></p>
  <h2>Lo que Tyr recuerda</h2><ul id="recuerdos"></ul>
  <h2>Notas</h2><ul id="notas"></ul>
@@ -97,7 +105,7 @@ const URL_LIVE="wss://generativelanguage.googleapis.com/ws/google.ai.generativel
 // ================= Memoria en el telefono =================
 const leer=(k,d)=>{try{return JSON.parse(localStorage.getItem("tyr."+k))??d}catch{return d}};
 const escribir=(k,v)=>{try{localStorage.setItem("tyr."+k,JSON.stringify(v))}catch{}};
-let conf={clave:"",yt:"",voz:"Orus",aplausos:false,...leer("conf",{})};
+let conf={clave:"",yt:"",voz:"Orus",aplausos:false,interrumpir:true,boca:true,...leer("conf",{})};
 let charla=leer("charla",[]),notas=leer("notas",[]),recuerdos=leer("recuerdos",[]);
 navigator.storage?.persist?.().catch(()=>{}); // pide al navegador que no borre los datos solo
 function recordar(quien,texto,fuentes){
@@ -114,11 +122,12 @@ function contexto(){
 }
 
 // ================= Estado =================
+let mudo=leer("mudo",false),cortado=false,arrancando=false;
 let estado="reposo",ultimoUso=Date.now(),relojEstado;
 const TEXTOS={reposo:"Toca para hablar",conectando:"Conectando",escuchando:"Te escucho",pensando:"Pensando",hablando:"",error:""};
 function poner(e,texto){
   estado=e;ultimoUso=Date.now();clearTimeout(relojEstado);
-  $("estado").textContent=texto??(e==="reposo"&&musica.activa&&!musica.pausada?"Tócame para hablar":e==="reposo"&&conf.aplausos?"Aplaude dos veces o toca":TEXTOS[e]);
+  $("estado").textContent=texto??(e==="reposo"&&mudo?"Micrófono apagado":e==="reposo"&&musica.activa&&!musica.pausada?"Tócame para hablar":e==="reposo"&&conf.aplausos?"Aplaude dos veces o toca":TEXTOS[e]);
   $("estado").className=e==="error"?"mal":["escuchando","conectando"].includes(e)?"activo":"";
   $("nivel").className=["escuchando","conectando"].includes(e)?"ver":"";
   musica.ajustar();
@@ -158,7 +167,7 @@ async function audio(){
 function abrirMicro(){
   if(mic?.active&&nodoMic)return Promise.resolve();
   return abriendo??=(async()=>{
-    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:!conf.aplausos,autoGainControl:true}});
+    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:conf.interrumpir,noiseSuppression:!conf.aplausos,autoGainControl:true}});
     diag.micro=mic.getAudioTracks()[0]?.label||"sin nombre";fuenteMic=ac.createMediaStreamSource(mic);const llega=d=>d.pcm?enviar(d.pcm):oir(d);
     if(moderno){nodoMic=new AudioWorkletNode(ac,"micro",{numberOfOutputs:0});nodoMic.port.onmessage=e=>llega(e.data);fuenteMic.connect(nodoMic)}
     else{
@@ -223,9 +232,9 @@ const musica={lista:[],i:0,rep:null,activa:false,pausada:false,orden:false,volum
       onAutoplayBlocked:()=>{this.pausada=true;$("mpausa").textContent="Seguir";poner("reposo","Toca Seguir para que suene")}}});
   },
   // Calla mientras conversan y vuelve a sonar en reposo.
-  ajustar(){if(!this.activa||!this.listo)return;["reposo","error"].includes(estado)&&!this.pausada?this.rep.playVideo():this.rep.pauseVideo()},
+  ajustar(){if(!this.activa||!this.listo)return;if(["reposo","error"].includes(estado)&&!this.pausada){if(!arrancando)cerrarMicro();this.rep.playVideo()}else{this.rep.pauseVideo();atento()}},
   saltar(n){const j=this.i+n;if(j<0||j>=this.lista.length)return false;this.i=j;this.pausada=false;this.poner();return true},
-  cerrar(){this.activa=false;this.pausada=false;try{this.rep?.destroy()}catch{}this.rep=null;this.listo=false;$("repro").hidden=true;document.body.classList.remove("musica");medir();if(estado==="reposo")poner("reposo")},
+  cerrar(){this.activa=false;this.pausada=false;try{this.rep?.destroy()}catch{}this.rep=null;this.listo=false;$("repro").hidden=true;document.body.classList.remove("musica");medir();if(estado==="reposo"){poner("reposo");atento()}},
   controlar(accion,vol){
     if(!this.activa)return"No hay nada reproduciéndose";
     this.orden=true;
@@ -244,6 +253,7 @@ let ultimoOir=0,seguidos=0,ruido=.003,hablo=false,silencio=0,nivelMic=0,desdeEsc
 function oir({pico,rms}){ // llega cada 10 ms
   ultimoOir=Date.now();nivelMic=Math.max(rms,nivelMic*.9);
   if(estado==="reposo"){if(conf.aplausos&&!(musica.activa&&!musica.pausada))aplauso(pico,rms);return} // con musica sonando no cuenta aplausos
+  if(estado==="hablando"){encima(rms);return}
   if(estado!=="escuchando"&&estado!=="conectando")return;
   if(Date.now()<sordoHasta)return;
   diag.maximo=Math.max(diag.maximo,rms);
@@ -256,6 +266,21 @@ function oir({pico,rms}){ // llega cada 10 ms
   if(estado==="conectando"){desdeEscucha=Date.now();return} // mientras conecta no se rinde
   if(!hablo&&Date.now()-desdeEscucha>SEGUIR_MS){
     if(diag.maximo<.0002)fracasar("No me llega sonido del micrófono. Revisa cuál está usando el navegador.");else terminar()}
+}
+// ---- Hablarle encima ----
+// Compara lo que entra por el microfono con lo que Tyr esta diciendo. "eco" es cuanto se oye a si mismo:
+// lo aprende solo, y unicamente se calla si entra bastante mas sonido que ese eco por un cuarto de segundo.
+let eco=.05,emite=0,racha=0,hablaDesde=0,previo=[];
+function volumenSalida(){medidor.getByteTimeDomainData(muestras);let m=0;for(const x of muestras)m+=(x-128)*(x-128);return Math.sqrt(m/muestras.length)/128}
+function encima(rms,salidaAhora=volumenSalida()){
+  emite=Math.max(salidaAhora,emite*.97); // el eco llega un poco despues
+  if(!conf.interrumpir||mudo||!listo)return;
+  const t=Date.now()-hablaDesde,razon=rms/Math.max(.01,emite),limite=Math.max(.003,ruido*4,emite*eco*2.5);
+  if(t<700){eco+=(razon-eco)*(razon>eco?.12:.01);racha=0;return} // al empezar solo aprende
+  if(rms>limite)racha++;else{racha=Math.max(0,racha-1);eco+=(razon-eco)*(razon>eco?.03:.002)}
+  if(racha<25)return;
+  racha=0;callar();cortado=!turnoFin;turnoFin=false;guardarTurno();escuchar(false);
+  hablo=true;previo.forEach(mandar);previo=[]; // incluye el comienzo de lo que dijiste
 }
 function pensar(){
   poner("pensando");tono(SON.listo); // el micro sigue enviando: ese silencio le indica a Gemini que terminaste
@@ -283,8 +308,12 @@ function aplauso(pico,rms){
 let ws,listo=false,intento=0,pendiente=[],dichoYo="",dichoTyr="",turnoFin=false,fallo="",fuentes=[];
 const decir=o=>{if(ws?.readyState===1&&listo)ws.send(JSON.stringify(o))};
 function enviar(pcm){
+  if(estado==="hablando"){previo.push(pcm);if(previo.length>7)previo.shift();return}
   if(!["escuchando","conectando","pensando"].includes(estado))return;
   if(estado!=="pensando"&&Date.now()<sordoHasta)return;
+  mandar(pcm);
+}
+function mandar(pcm){
   diag.enviados++;
   const u=new Uint8Array(pcm);let s="";for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);
   const m={realtimeInput:{audio:{data:btoa(s),mimeType:"audio/pcm;rate=16000"}}};
@@ -351,7 +380,7 @@ function recibir(m){
   if(c.interrupted){callar();guardarTurno();if(estado==="hablando")escuchar(false);return}
   if(cortado){if(c.turnComplete){cortado=false;dichoTyr=""}return} // resto de una frase que ya hiciste callar
   for(const p of c.modelTurn?.parts||[])if(p.inlineData?.data){
-    if(estado!=="hablando"){turnoFin=false;tono(SON.hablo);proximo=ac.currentTime+.28;poner("hablando")}
+    if(estado!=="hablando"){turnoFin=false;tono(SON.hablo);proximo=ac.currentTime+.28;hablaDesde=Date.now()+280;racha=0;previo=[];poner("hablando")}
     diag.audio++;reproducir(p.inlineData.data)}
   if(c.turnComplete){turnoFin=true;guardarTurno();revisarFin()}
 }
@@ -360,20 +389,20 @@ function revisarFin(){
   if(estado!=="hablando"||cola.length||!turnoFin)return;
   turnoFin=false;
   if(!ws){guardarTurno();return dormir()}
-  if(musica.orden){musica.orden=false;return dormir()} // tras una orden de musica, deja sonar
+  if(musica.orden||mudo){musica.orden=false;return dormir()} // tras una orden de musica, deja sonar
   escuchar(true); // queda atento por si quieres seguir
 }
 function soltar(){const w=ws;ws=null;listo=false;pendiente=[];cortado=false;w?.close();callar();guardarTurno();
   // Abierto como archivo, el navegador no recuerda el permiso: se deja abierto para no pedirlo en cada pregunta.
-  if(!conf.aplausos&&location.protocol!=="file:")cerrarMicro()}
+  if(mudo||(!conf.aplausos&&location.protocol!=="file:"))cerrarMicro()}
 function dormir(){soltar();calma=0;primero=0;poner("reposo")}
 function terminar(){tono(SON.chao);dormir()}
 function fracasar(texto,detalle){soltar();fallo=detalle||"";if(detalle)console.warn("Tyr:",detalle);tono(SON.error);poner("error",texto+(fallo?" ("+fallo.slice(0,90).trim()+")":""));
   relojEstado=setTimeout(()=>poner("reposo"),12000)}
-let cortado=false,arrancando=false;
 async function despertar(){
   if(arrancando)return;
   if(!conf.clave)return mostrarAjustes();
+  if(mudo)return poner("reposo","Micrófono apagado. Enciéndelo con el botón de la izquierda");
   arrancando=true;
   try{
     await audio();await abrirMicro();escribir("permiso",true);musica.orden=false;
@@ -389,6 +418,18 @@ $("cara").onclick=()=>{
   else if(estado==="hablando"){callar();if(!ws)return dormir();cortado=!turnoFin;turnoFin=false;guardarTurno();escuchar(true)}
   else terminar();
 };
+// ---- Silenciar ----
+function verMudo(){$("mudo").setAttribute("aria-pressed",mudo);$("mudo").setAttribute("aria-label",mudo?"Encender micrófono":"Silenciar micrófono")}
+function atento(){if(conf.aplausos&&!mudo&&ac&&estado==="reposo")abrirMicro().catch(()=>{})}
+$("mudo").onclick=()=>{
+  mudo=!mudo;escribir("mudo",mudo);verMudo();
+  if(mudo){
+    if(estado==="escuchando"||estado==="conectando")dormir();      // suelta el microfono de verdad
+    else{if(estado==="pensando")decir({realtimeInput:{audioStreamEnd:true}});cerrarMicro();if(estado==="reposo")poner("reposo")}
+  }else{if(estado==="reposo")poner("reposo");
+    if(estado==="hablando"||estado==="pensando")abrirMicro().catch(()=>{});else atento()}
+};
+verMudo();
 let bloqueo;
 async function despierta(){try{if(!bloqueo||bloqueo.released)bloqueo=await navigator.wakeLock.request("screen")}catch{}}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)despierta();else if(!["reposo","error"].includes(estado))dormir()});
@@ -400,20 +441,21 @@ function medir(){const d=Math.min(devicePixelRatio||1,1.5);W=lienzo.clientWidth|
 addEventListener("resize",medir);medir();
 const quieto=matchMedia("(prefers-reduced-motion:reduce)");
 // Cada valor se acerca suavemente a su meta. pi/pd: parpado de cada ojo; ce: ceja (inclinacion); ale: mejilla (alegria)
-const v={x:0,y:0,rx:1,ry:1,pi:0,pd:0,ce:0,ale:0,luz:1};let meta={...v};
-let parpadeo=0,proxParpadeo=1500,mirada={x:0,y:0},proxMirada=2000,voz=0,previoT=0;
+// Boca: ba ancho, bs sonrisa (negativo es triste), bo apertura, bx corrimiento, bl inclinacion
+const v={x:0,y:0,rx:1,ry:1,pi:0,pd:0,ce:0,ale:0,luz:1,ba:.42,bs:.12,bo:0,bx:0,bl:0};let meta={...v};
+let parpadeo=0,proxParpadeo=1500,mirada={x:0,y:0},proxMirada=2000,voz=0,brillo=.3,previoT=0;
 function gestos(t){
-  const s=Math.sin;meta={x:mirada.x,y:mirada.y,rx:1,ry:1,pi:0,pd:0,ce:0,ale:0,luz:1};
+  const s=Math.sin;meta={x:mirada.x,y:mirada.y,rx:1,ry:1,pi:0,pd:0,ce:0,ale:0,luz:1,ba:.42,bs:.12,bo:0,bx:0,bl:0};
   if(estado==="reposo"){
-    if(Date.now()-ultimoUso>DORMIR_MS){meta={...meta,x:0,y:.05+.02*s(t/1400),ry:.07,luz:.45};return}
+    if(Date.now()-ultimoUso>DORMIR_MS){meta={...meta,x:0,y:.05+.02*s(t/1400),ry:.07,luz:.45,ba:.2,bs:.03,bo:.05+.04*s(t/1400)};return}
     meta.ry=.97+.02*s(t/1300);
   }else if(estado==="escuchando"||estado==="conectando"){
-    const n=Math.min(1,nivelMic/Math.max(.02,ruido*12));meta.rx=1.08+n*.07;meta.ry=1.12+n*.1;meta.x*=.25;meta.y=-.04;
+    const n=Math.min(1,nivelMic/Math.max(.02,ruido*12));meta.rx=1.08+n*.07;meta.ry=1.12+n*.1;meta.x*=.25;meta.y=-.04;meta.ba=.26;meta.bs=.07;meta.bo=.03+n*.05;
   }else if(estado==="pensando"){
-    meta.x=.32+.06*s(t/420);meta.y=-.16;meta.pi=.34;meta.pd=.1;meta.ry=.94;
+    meta.x=.32+.06*s(t/420);meta.y=-.16;meta.pi=.34;meta.pd=.1;meta.ry=.94;meta.ba=.24;meta.bs=-.02;meta.bx=.22;meta.bl=-.16;
   }else if(estado==="hablando"){
-    meta.ry=.93+voz*.2;meta.rx=1.03-voz*.05;meta.y=-voz*.07;meta.x*=.6;meta.ale=.16+.12*s(t/1900);
-  }else{meta.ce=.42;meta.pi=meta.pd=.2;meta.y=.08;meta.ry=.92}
+    meta.ry=.93+voz*.2;meta.rx=1.03-voz*.05;meta.y=-voz*.07;meta.x*=.6;meta.ale=.16+.12*s(t/1900);meta.bo=voz<.04?0:.08+voz*.5;meta.ba=.3+brillo*.34-voz*.05;meta.bs=.1;
+  }else{meta.ce=.42;meta.pi=meta.pd=.2;meta.y=.08;meta.ry=.92;meta.ba=.34;meta.bs=-.16}
 }
 function ojo(cx,cy,r,lado,cicatriz){
   const cierre=1-parpadeo,rx=r*v.rx*(1+parpadeo*.06),ry=Math.max(r*.06,r*v.ry*cierre);
@@ -432,19 +474,30 @@ function ojo(cx,cy,r,lado,cicatriz){
     g.quadraticCurveTo(-r*.13,bajo*.44,-a,0);g.quadraticCurveTo(-r*.13,-alto*.44,0,-alto);g.fill();g.restore();
   }
 }
+function boca(cx,cy,r){
+  const w=r*v.ba,c=r*v.bs,o=r*Math.max(0,v.bo),g1=r*.115;
+  g.save();g.translate(cx+v.bx*r,cy);g.rotate(v.bl);g.fillStyle=g.strokeStyle=BLANCO;g.lineWidth=g1;g.lineJoin=g.lineCap="round";
+  // Labio de arriba y de abajo: cerrada es un solo trazo curvo; abierta se rellena como los ojos.
+  g.beginPath();g.moveTo(-w,-c);g.quadraticCurveTo(0,c*1.2-o*.35,w,-c);
+  if(o>.5){g.bezierCurveTo(w*.95,-c+o*1.25,-w*.95,-c+o*1.25+c*.6,-w,-c);g.closePath();g.fill()}
+  g.stroke();g.restore();
+}
 function cuadro(t){
   requestAnimationFrame(cuadro);
   const dt=t-previoT,dormido=estado==="reposo"&&Date.now()-ultimoUso>DORMIR_MS;
   if($("ajustes").open||dt<(dormido?90:quieto.matches?60:24))return;previoT=t;
-  if(medidor&&estado==="hablando"){medidor.getByteTimeDomainData(muestras);let m=0;for(const x of muestras)m+=Math.abs(x-128);voz=voz*.55+Math.min(1,m/muestras.length/22)*.45}else voz=0;
+  if(medidor&&estado==="hablando"){medidor.getByteTimeDomainData(muestras);let m=0,cruces=0,ant=0;
+    for(const x of muestras){const y=x-128;m+=Math.abs(y);if(y*ant<0)cruces++;if(y)ant=y}
+    voz=voz*.55+Math.min(1,m/muestras.length/22)*.45;if(m>muestras.length*2)brillo=brillo*.7+Math.min(1,cruces/70)*.3}else voz=0;
   if((proxMirada-=dt)<0){proxMirada=1400+Math.random()*3600;mirada=Math.random()<.45?{x:0,y:0}:{x:(Math.random()-.5)*.55,y:(Math.random()-.5)*.28}}
   if((proxParpadeo-=dt)<0){proxParpadeo=Math.random()<.18?260:2200+Math.random()*4200;if(!dormido)inicioP=t}
   const f=(t-inicioP)/170;parpadeo=f<1?Math.sin(Math.PI*f):0;
-  gestos(t);const k=quieto.matches?1:1-Math.exp(-dt/85);for(const c in v)v[c]+=(meta[c]-v[c])*k;
-  const r=Math.min(W*.155,H*.235),sep=Math.min(W*.24,r*1.75);
+  gestos(t);const k=quieto.matches?1:1-Math.exp(-dt/85),kb=quieto.matches?1:1-Math.exp(-dt/38);for(const c in v)v[c]+=(meta[c]-v[c])*(c==="bo"||c==="ba"?kb:k);
+  const r=conf.boca?Math.min(W*.15,H*.205):Math.min(W*.155,H*.235),sep=Math.min(W*.24,r*1.75);
   g.globalAlpha=1;g.fillStyle=FONDO;g.fillRect(0,0,W,H);
-  const cx=W/2+v.x*r,cy=H*.47+v.y*r;
+  const cx=W/2+v.x*r,cy=H*(conf.boca?.42:.47)+v.y*r;
   ojo(cx-sep,cy,r,-1,false);ojo(cx+sep,cy,r,1,true);
+  if(conf.boca)boca(W/2+v.x*r*.7,H*.42+v.y*r*.6+r*1.32,r);
   if(v.luz<.99){g.globalAlpha=1-v.luz;g.fillStyle=FONDO;g.fillRect(0,0,W,H)}
 }
 let inicioP=-1e3;requestAnimationFrame(cuadro);
@@ -467,7 +520,7 @@ function verDiag(){
    ["Audio enviado",(diag.enviados/10).toFixed(1)+" s"],["Mensajes de Gemini",diag.recibidos],["Trozos de voz recibidos",diag.audio],["Cupo agotado",diag.cupo||"ninguno"],["YouTube",diag.youtube||"sin usar"],["Último cierre",diag.ultimo||"ninguno"]]
   .forEach(([a,b])=>d.append(Object.assign(document.createElement("li"),{textContent:a+": "+b})));
 }
-function mostrarAjustes(){verDiag();if(!["reposo","error"].includes(estado))dormir();$("clave").value=conf.clave;$("yt").value=conf.yt;$("voz").value=conf.voz;$("aplausos").checked=conf.aplausos;listas();$("ajustes").showModal()}
+function mostrarAjustes(){verDiag();if(!["reposo","error"].includes(estado))dormir();$("clave").value=conf.clave;$("yt").value=conf.yt;$("voz").value=conf.voz;$("aplausos").checked=conf.aplausos;$("interrumpir").checked=conf.interrumpir;$("boca").checked=conf.boca;listas();$("ajustes").showModal()}
 $("abrir").onclick=mostrarAjustes;
 $("borrar").onclick=()=>{if(confirm("¿Borrar toda la conversación? Los recuerdos y las notas se mantienen.")){charla=[];escribir("charla",charla);listas()}};
 $("exportar").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({tyr:1,recuerdos,notas,charla},null,1)],{type:"application/json"}));
@@ -481,8 +534,8 @@ $("archivo").onchange=async e=>{
     escribir("recuerdos",recuerdos);escribir("notas",notas);escribir("charla",charla);listas();
   }catch{alert("Ese archivo no es una copia de Tyr.")}};
 $("guardar").onclick=async()=>{
-  conf={clave:$("clave").value.trim(),yt:$("yt").value.trim(),voz:$("voz").value,aplausos:$("aplausos").checked};escribir("conf",conf);$("ajustes").close();cerrarMicro();poner("reposo");
-  if(conf.aplausos)try{await audio();await abrirMicro()}catch(e){fracasar("Necesito permiso para usar el micrófono.",e.name)}
+  conf={clave:$("clave").value.trim(),yt:$("yt").value.trim(),voz:$("voz").value,aplausos:$("aplausos").checked,interrumpir:$("interrumpir").checked,boca:$("boca").checked};escribir("conf",conf);$("ajustes").close();cerrarMicro();poner("reposo");
+  if(conf.aplausos&&!mudo)try{await audio();await abrirMicro()}catch(e){fracasar("Necesito permiso para usar el micrófono.",e.name)}
 };
 poner("reposo",conf.clave?(conf.aplausos?"Toca una vez para activar los aplausos":undefined):"Toca para configurar a Tyr");
 // Con aplausos activados, el primer toque abre el microfono (el navegador lo exige) y ya inicia la charla.
